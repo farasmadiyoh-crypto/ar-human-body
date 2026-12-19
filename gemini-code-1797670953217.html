@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>AR ระบบร่างกายมนุษย์ (ครึ่งตัวบน)</title>
+  <!-- โหลด Three.js สำหรับสร้างโมเดล 3D ในตัว -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    * { box-sizing: border-box; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+    body { margin: 0; overflow: hidden; background: #1a1a2e; color: white; }
+
+    /* พื้นหลังกล้อง AR และฉาก 3D */
+    #camera-feed {
+      position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
+      object-fit: cover; z-index: 1; display: none;
+    }
+    #canvas-3d {
+      position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
+      z-index: 2; pointer-events: none;
+    }
+
+    /* เลเยอร์ UI ทั้งหมด */
+    .screen {
+      position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
+      z-index: 10; display: none; flex-direction: column;
+      align-items: center; justify-content: center; padding: 20px; text-align: center;
+    }
+    .screen.active { display: flex; }
+
+    /* หน้าเมนูหลัก */
+    #menu-screen { background: linear-gradient(135deg, #0f2027, #203a43, #2c5364); }
+    h1 { font-size: 24px; margin-bottom: 10px; color: #4ecdc4; }
+    p.subtitle { font-size: 14px; color: #ccc; margin-bottom: 25px; }
+    .organ-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 15px; width: 100%; max-width: 360px;
+    }
+    .organ-btn {
+      background: rgba(255, 255, 255, 0.1); border: 2px solid #4ecdc4;
+      border-radius: 16px; padding: 20px 10px; color: white; font-size: 16px;
+      cursor: pointer; transition: 0.2s; backdrop-filter: blur(5px);
+    }
+    .organ-btn:active { transform: scale(0.95); background: rgba(78, 205, 196, 0.3); }
+    .organ-icon { font-size: 36px; display: block; margin-bottom: 8px; }
+
+    /* หน้าแสดงผล AR */
+    #ar-screen { justify-content: space-between; pointer-events: none; }
+    .ar-header {
+      width: 100%; display: flex; justify-content: space-between; align-items: center;
+      pointer-events: auto; background: rgba(0,0,0,0.5); padding: 10px 15px; border-radius: 12px;
+    }
+    .ar-controls {
+      width: 100%; max-width: 400px; pointer-events: auto;
+      background: rgba(0,0,0,0.75); padding: 15px; border-radius: 16px; backdrop-filter: blur(6px);
+    }
+    .info-text { font-size: 14px; line-height: 1.5; margin-bottom: 12px; text-align: left; }
+    .btn-row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+    .btn {
+      padding: 12px 18px; border: none; border-radius: 25px; font-size: 15px;
+      font-weight: bold; cursor: pointer; color: white; transition: 0.2s;
+    }
+    .btn-back { background: #555; padding: 8px 14px; font-size: 13px; }
+    .btn-speak { background: #3498db; }
+    .btn-game { background: #2ecc71; }
+    .btn-game:disabled { background: #7f8c8d; opacity: 0.6; cursor: not-allowed; }
+
+    /* หน้าเกมจับคู่ */
+    #game-screen { background: rgba(15, 32, 39, 0.96); }
+    .game-box {
+      background: white; color: #222; padding: 20px; border-radius: 16px;
+      width: 100%; max-width: 380px; box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+    }
+    .match-container { display: flex; justify-content: space-between; gap: 10px; margin-top: 15px; }
+    .match-col { flex: 1; display: flex; flex-direction: column; gap: 10px; }
+    .match-item {
+      padding: 12px 8px; border: 2px solid #ddd; border-radius: 10px;
+      font-size: 13px; cursor: pointer; background: #f9f9f9; font-weight: bold;
+      transition: 0.2s; min-height: 55px; display: flex; align-items: center; justify-content: center;
+    }
+    .match-item.selected { border-color: #3498db; background: #e1f0ff; }
+    .match-item.matched { border-color: #2ecc71; background: #d4edda; color: #155724; pointer-events: none; }
+    .match-item.wrong { border-color: #e74c3c; background: #f8d7da; }
+
+    /* หน้าจบภารกิจ (เชื่อมสู่การ์ดจริง) */
+    #finish-screen { background: rgba(15, 32, 39, 0.96); }
+    .card-prompt {
+      background: linear-gradient(135deg, #f6d365, #fda085); color: #222;
+      padding: 30px 20px; border-radius: 20px; width: 100%; max-width: 360px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.4);
+    }
+    .card-prompt h2 { margin-top: 0; font-size: 24px; }
+    .card-prompt p { font-size: 16px; line-height: 1.5; font-weight: bold; }
+  </style>
+</head>
+<body>
+
+  <!-- กล้องหลังสำหรับ AR -->
+  <video id="camera-feed" autoplay playsinline muted></video>
+  <!-- พื้นที่เรนเดอร์โมเดล 3D -->
+  <canvas id="canvas-3d"></canvas>
+
+  <!-- 1. หน้าเมนูหลัก -->
+  <div id="menu-screen" class="screen active">
+    <h1>🫁 AR ระบบร่างกายมนุษย์</h1>
+    <p class="subtitle">เลือกระบบอวัยวะครึ่งตัวบนที่ต้องการเรียนรู้</p>
+    <div class="organ-grid">
+      <button class="organ-btn" onclick="openAR('heart')">
+        <span class="organ-icon">❤️</span>ระบบหัวใจ<br><small>ไหลเวียนเลือด</small>
+      </button>
+      <button class="organ-btn" onclick="openAR('lungs')">
+        <span class="organ-icon">🫁</span>ระบบปอด<br><small>การหายใจ</small>
+      </button>
+      <button class="organ-btn" onclick="openAR('stomach')">
+        <span class="organ-icon">🍽️</span>กระเพาะอาหาร<br><small>ย่อยอาหาร</small>
+      </button>
+      <button class="organ-btn" onclick="openAR('brain')">
+        <span class="organ-icon">🧠</span>ระบบสมอง<br><small>ระบบประสาท</small>
+      </button>
+    </div>
+  </div>
+
+  <!-- 2. หน้าแสดงผล AR + เสียงบรรยาย -->
+  <div id="ar-screen" class="screen">
+    <div class="ar-header">
+      <button class="btn btn-back" onclick="goMenu()">⬅️ กลับเมนู</button>
+      <strong id="ar-title">ระบบหัวใจ</strong>
+      <span style="width:60px;"></span>
+    </div>
+    <div class="ar-controls">
+      <div class="info-text" id="ar-desc"></div>
+      <div class="btn-row">
+        <button class="btn btn-speak" onclick="speakText()">🔊 ฟังคำบรรยาย</button>
+        <button class="btn btn-game" id="btn-to-game" onclick="openGame()">🎮 เล่นเกมวัดความรู้</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. หน้าเกมจับคู่ -->
+  <div id="game-screen" class="screen">
+    <div class="game-box">
+      <h3 style="margin-top:0; color:#2c3e50;">เกมจับคู่ทบทวนความเข้าใจ</h3>
+      <p style="font-size:13px; color:#666; margin:0;">แตะคำศัพท์ฝั่งซ้าย แล้วแตะจับคู่กับหน้าที่ฝั่งขวาให้ถูกต้อง</p>
+      <div class="match-container">
+        <div class="match-col" id="col-left"></div>
+        <div class="match-col" id="col-right"></div>
+      </div>
+      <button class="btn btn-back" style="margin-top:15px; width:100%;" onclick="goMenu()">ยกเลิก / กลับเมนู</button>
+    </div>
+  </div>
+
+  <!-- 4. หน้าสรุปผลเชื่อมสู่การ์ดจริง -->
+  <div id="finish-screen" class="screen">
+    <div class="card-prompt">
+      <div style="font-size:50px;">🎉</div>
+      <h2>เรียนรู้สำเร็จ!</h2>
+      <p id="finish-msg">พร้อมตอบคำถามจากการ์ดจริงหรือยัง?</p>
+      <p style="font-size:14px; font-weight:normal; color:#333;">
+        กรุณาหยิบการ์ดสถานการณ์จริงของระบบนี้ แล้วอธิบายคำตอบให้คุณครูหรือเพื่อนฟัง เพื่อวัดความเข้าใจขั้นสุด!
+      </p>
+      <button class="btn" style="background:#2c3e50; width:100%; margin-top:10px;" onclick="goMenu()">
+        ✅ เรียนรู้ระบบอื่นต่อ
+      </button>
+    </div>
+  </div>
+
+  <script>
+    // ==========================================
+    // 1. ข้อมูลเนื้อหาและคำถามเกมทั้ง 4 ระบบ
+    // ==========================================
+    const systemData = {
+      heart: {
+        title: "ระบบหัวใจและหลอดเลือด",
+        cardName: "การ์ดระบบหัวใจ",
+        desc: "หัวใจทำหน้าที่เป็นปั๊มสูบฉีดเลือดไปเลี้ยงส่วนต่างๆ ของร่างกายตลอดเวลา มี 4 ห้อง รับเลือดเสียส่งไปฟอกที่ปอด และส่งเลือดดีที่เต็มไปด้วยออกซิเจนไปเลี้ยงเซลล์ทั่วร่างกาย",
+        pairs: [
+          { term: "หัวใจ", def: "ปั๊มสูบฉีดเลือดไปทั่วร่างกาย" },
+          { term: "หลอดเลือดแดง", def: "นำเลือดดีที่มีออกซิเจนออกจากหัวใจ" },
+          { term: "หลอดเลือดดำ", def: "นำเลือดเสียกลับเข้าสู่หัวใจ" }
+        ]
+      },
+      lungs: {
+        title: "ระบบหายใจ (ปอด)",
+        cardName: "การ์ดระบบปอด",
+        desc: "ปอดทำหน้าที่แลกเปลี่ยนแก๊ส เมื่อเราหายใจเข้า ปอดจะขยายตัวเพื่อรับแก๊สออกซิเจนเข้าสู่กระแสเลือด และเมื่อหายใจออก ปอดจะยุบตัวเพื่อขับแก๊สคาร์บอนไดออกไซด์ออกจากร่างกาย",
+        pairs: [
+          { term: "หายใจเข้า", def: "ปอดขยายตัว รับออกซิเจน" },
+          { term: "หายใจออก", def: "ปอดยุบตัว ขับคาร์บอนไดออกไซด์" },
+          { term: "ถุงลมปอด", def: "จุดแลกเปลี่ยนแก๊สกับเลือด" }
+        ]
+      },
+      stomach: {
+        title: "ระบบย่อยอาหาร (กระเพาะอาหาร)",
+        cardName: "การ์ดระบบย่อยอาหาร",
+        desc: "กระเพาะอาหารมีผนังกล้ามเนื้อที่แข็งแรง สามารถบีบตัวคลุกเคล้าอาหารให้เข้ากับน้ำย่อยที่มีฤทธิ์เป็นกรด เพื่อย่อยอาหารประเภทโปรตีนให้มีขนาดเล็กลงก่อนส่งไปยังลำไส้เล็ก",
+        pairs: [
+          { term: "กระเพาะอาหาร", def: "คลุกเคล้าอาหารและย่อยโปรตีน" },
+          { term: "น้ำย่อย (กรด)", def: "ช่วยย่อยสลายอาหารและฆ่าเชื้อโรค" },
+          { term: "ลำไส้เล็ก", def: "ดูดซึมสารอาหารเข้าสู่ร่างกาย" }
+        ]
+      },
+      brain: {
+        title: "ระบบประสาท (สมอง)",
+        cardName: "การ์ดระบบสมอง",
+        desc: "สมองคือศูนย์บัญชาการหลักของร่างกาย ทำหน้าที่ควบคุมความคิด ความจำ อารมณ์ การเคลื่อนไหวของกล้ามเนื้อ และการรับรู้ความรู้สึกผ่านเครือข่ายเส้นประสาท",
+        pairs: [
+          { term: "สมองใหญ่", def: "ควบคุมความคิด ความจำ และการตัดสินใจ" },
+          { term: "สมองน้อย", def: "ควบคุมการทรงตัวและการเคลื่อนไหว" },
+          { term: "เส้นประสาท", def: "ส่งสัญญาณไฟฟ้าระหว่างสมองกับอวัยวะ" }
+        ]
+      }
+    };
+
+    let currentOrgan = null;
+    let cameraStream = null;
+
+    // ==========================================
+    // 2. ตั้งค่าฉาก 3D ด้วย Three.js (สร้างโมเดลในตัว)
+    // ==========================================
+    const canvas = document.getElementById('canvas-3d');
+    const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.z = 5;
+
+    // แสงสว่าง
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
+    scene.add(ambientLight);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.9);
+    dirLight.position.set(2, 4, 5);
+    scene.add(dirLight);
+
+    const modelGroup = new THREE.Group();
+    scene.add(modelGroup);
+
+    // ฟังก์ชันสร้างโมเดลอวัยวะ 3 มิติแบบในตัว
+    function buildOrganModel(type) {
+      while (modelGroup.children.length > 0) modelGroup.remove(modelGroup.children[0]);
+
+      if (type === 'heart') {
+        const mat = new THREE.MeshPhongMaterial({ color: 0xe74c3c, shininess: 80 });
+        const left = new THREE.Mesh(new THREE.SphereGeometry(0.65, 32, 32), mat);
+        left.position.set(-0.35, 0.25, 0);
+        const right = new THREE.Mesh(new THREE.SphereGeometry(0.65, 32, 32), mat);
+        right.position.set(0.35, 0.25, 0);
+        const bottom = new THREE.Mesh(new THREE.ConeGeometry(0.92, 1.3, 32), mat);
+        bottom.rotation.x = Math.PI;
+        bottom.position.set(0, -0.45, 0);
+        // หลอดเลือดใหญ่ด้านบน
+        const aorta = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.8, 16), new THREE.MeshPhongMaterial({ color: 0xc0392b }));
+        aorta.position.set(0.15, 0.85, 0);
+        modelGroup.add(left, right, bottom, aorta);
+      } else if (type === 'lungs') {
+        const mat = new THREE.MeshPhongMaterial({ color: 0xff9a9e, shininess: 40 });
+        const leftLung = new THREE.Mesh(new THREE.SphereGeometry(0.75, 24, 24), mat);
+        leftLung.scale.set(0.75, 1.35, 0.65);
+        leftLung.position.set(-0.65, 0, 0);
+        const rightLung = new THREE.Mesh(new THREE.SphereGeometry(0.75, 24, 24), mat);
+        rightLung.scale.set(0.75, 1.35, 0.65);
+        rightLung.position.set(0.65, 0, 0);
+        const trachea = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 1.2, 16), new THREE.MeshPhongMaterial({ color: 0xecf0f1 }));
+        trachea.position.set(0, 0.75, 0);
+        modelGroup.add(leftLung, rightLung, trachea);
+      } else if (type === 'stomach') {
+        const mat = new THREE.MeshPhongMaterial({ color: 0xe67e22, shininess: 60 });
+        const curve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(-0.3, 1.0, 0),
+          new THREE.Vector3(-0.5, 0.2, 0),
+          new THREE.Vector3(0.0, -0.6, 0),
+          new THREE.Vector3(0.7, -0.2, 0),
+          new THREE.Vector3(0.9, 0.3, 0)
+        ]);
+        const stomachMesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 32, 0.45, 16, false), mat);
+        modelGroup.add(stomachMesh);
+      } else if (type === 'brain') {
+        const mat = new THREE.MeshPhongMaterial({ color: 0xf48fb1, shininess: 50 });
+        const leftHemi = new THREE.Mesh(new THREE.DodecahedronGeometry(0.75, 2), mat);
+        leftHemi.scale.set(0.75, 1.0, 1.1);
+        leftHemi.position.set(-0.42, 0, 0);
+        const rightHemi = new THREE.Mesh(new THREE.DodecahedronGeometry(0.75, 2), mat);
+        rightHemi.scale.set(0.75, 1.0, 1.1);
+        rightHemi.position.set(0.42, 0, 0);
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.15, 0.8, 12), new THREE.MeshPhongMaterial({ color: 0xe1bee7 }));
+        stem.position.set(0, -0.8, -0.1);
+        modelGroup.add(leftHemi, rightHemi, stem);
+      }
+      modelGroup.position.set(0, 0.5, 0);
+    }
+
+    // แอนิเมชันเคลื่อนไหวตามจริง
+    let clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const t = clock.getElapsedTime();
+      if (currentOrgan && document.getElementById('ar-screen').classList.contains('active')) {
+        modelGroup.rotation.y = t * 0.6;
+        if (currentOrgan === 'heart') {
+          const beat = 1 + Math.pow(Math.sin(t * 4), 6) * 0.15;
+          modelGroup.scale.set(beat, beat, beat);
+        } else if (currentOrgan === 'lungs') {
+          const breath = 1 + Math.sin(t * 1.8) * 0.12;
+          modelGroup.scale.set(breath, breath, breath);
+        } else if (currentOrgan === 'stomach') {
+          const churn = 1 + Math.sin(t * 2.5) * 0.06;
+          modelGroup.scale.set(churn, 1 / churn, churn);
+        } else if (currentOrgan === 'brain') {
+          const pulse = 1 + Math.sin(t * 3) * 0.04;
+          modelGroup.scale.set(pulse, pulse, pulse);
+        }
+      }
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    // ==========================================
+    // 3. การควบคุมกล้อง AR และหน้าจอ
+    // ==========================================
+    async function startCamera() {
+      const video = document.getElementById('camera-feed');
+      try {
+        cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+        video.srcObject = cameraStream;
+        video.style.display = 'block';
+      } catch (err) {
+        // กรณีเปิดในคอมที่ไม่มีกล้อง หรือไม่ได้อนุญาต ให้แสดงพื้นหลังสีเข้มแทน
+        video.style.display = 'none';
+      }
+    }
+
+    function stopCamera() {
+      if (cameraStream) {
+        cameraStream.getTracks().forEach(track => track.stop());
+        cameraStream = null;
+      }
+      document.getElementById('camera-feed').style.display = 'none';
+    }
+
+    function showScreen(id) {
+      document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+      document.getElementById(id).classList.add('active');
+    }
+
+    function openAR(organKey) {
+      currentOrgan = organKey;
+      const data = systemData[organKey];
+      document.getElementById('ar-title').textContent = data.title;
+      document.getElementById('ar-desc').textContent = data.desc;
+      buildOrganModel(organKey);
+      modelGroup.visible = true;
+      startCamera();
+      showScreen('ar-screen');
+      speakText();
+    }
+
+    function goMenu() {
+      window.speechSynthesis.cancel();
+      currentOrgan = null;
+      modelGroup.visible = false;
+      stopCamera();
+      showScreen('menu-screen');
+    }
+
+    // ระบบเสียงบรรยายภาษาไทยในตัว
+    function speakText() {
+      window.speechSynthesis.cancel();
+      if (!currentOrgan) return;
+      const msg = new SpeechSynthesisUtterance(systemData[currentOrgan].desc);
+      msg.lang = 'th-TH';
+      msg.rate = 0.95;
+      window.speechSynthesis.speak(msg);
+    }
+
+    // ==========================================
+    // 4. ระบบเกมจับคู่
+    // ==========================================
+    let selectedLeft = null;
+    let matchedCount = 0;
+
+    function openGame() {
+      window.speechSynthesis.cancel();
+      modelGroup.visible = false;
+      selectedLeft = null;
+      matchedCount = 0;
+
+      const pairs = systemData[currentOrgan].pairs;
+      const colLeft = document.getElementById('col-left');
+      const colRight = document.getElementById('col-right');
+      colLeft.innerHTML = '';
+      colRight.innerHTML = '';
+
+      // สุ่มลำดับฝั่งขวา
+      const shuffledDefs = [...pairs].sort(() => Math.random() - 0.5);
+
+      pairs.forEach((p, idx) => {
+        const el = document.createElement('div');
+        el.className = 'match-item';
+        el.textContent = p.term;
+        el.dataset.id = idx;
+        el.onclick = () => selectLeft(el);
+        colLeft.appendChild(el);
+      });
+
+      shuffledDefs.forEach((p) => {
+        const realIdx = pairs.findIndex(item => item.term === p.term);
+        const el = document.createElement('div');
+        el.className = 'match-item';
+        el.textContent = p.def;
+        el.dataset.id = realIdx;
+        el.onclick = () => selectRight(el);
+        colRight.appendChild(el);
+      });
+
+      showScreen('game-screen');
+    }
+
+    function selectLeft(el) {
+      if (el.classList.contains('matched')) return;
+      document.querySelectorAll('#col-left .match-item').forEach(i => i.classList.remove('selected'));
+      el.classList.add('selected');
+      selectedLeft = el;
+    }
+
+    function selectRight(el) {
+      if (!selectedLeft || el.classList.contains('matched')) return;
+      if (selectedLeft.dataset.id === el.dataset.id) {
+        selectedLeft.classList.remove('selected');
+        selectedLeft.classList.add('matched');
+        el.classList.add('matched');
+        selectedLeft = null;
+        matchedCount++;
+
+        if (matchedCount === systemData[currentOrgan].pairs.length) {
+          setTimeout(() => {
+            document.getElementById('finish-msg').textContent =
+              `พร้อมตอบคำถาม "${systemData[currentOrgan].cardName}" หรือยัง?`;
+            showScreen('finish-screen');
+          }, 500);
+        }
+      } else {
+        el.classList.add('wrong');
+        setTimeout(() => el.classList.remove('wrong'), 400);
+      }
+    }
+
+    // ปรับขนาดหน้าจออัตโนมัติ
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>
